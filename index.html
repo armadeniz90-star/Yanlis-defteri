@@ -123,7 +123,7 @@ background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradien
 <div class="wrap">
   <header>
     <h1>Yanlış <span>Defterim</span></h1>
-    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div class="stats" id="stats"></div><button class="btn" id="setBtn">Ayarlar</button></div>
+    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div class="stats" id="stats"></div></div>
   </header>
   <div class="actions">
     <label class="big add" id="addBtn">
@@ -168,7 +168,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const DEF=['Matematik','Geometri','Fizik','Kimya','Biyoloji','Türkçe','Tarih','Coğrafya'];
 let qs=[],cats=[],catF='Tümü',stF='all',mode='local',sampleFn=true,catEdit=false;
 const urls={};
-function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',2600)}
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',Math.max(2600,m.length*70))}
 
 /* ---------- storage: this device (IndexedDB) ---------- */
 let idb=null;const blobs={};
@@ -340,25 +340,26 @@ async function claudeApi(key,text,data,signal){
 function ansBox(q){return (curQ===q||(deck.classList.contains('on')&&cur===q))?$('#ans'):null}
 function showSaved(q){const el=ansBox(q);if(!el)return;const parts=[];
   if(q.aiG)parts.push('<h4>Gemini</h4>'+fmt(q.aiG));if(q.aiC)parts.push('<h4>Claude</h4>'+fmt(q.aiC));el.innerHTML=parts.join('<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">')}
+const APP={gemini:'https://gemini.google.com/app',claude:'https://claude.ai/new'};
+function toPng(blob){return new Promise((ok,no)=>{const u=URL.createObjectURL(blob),im=new Image();im.onload=()=>{const k=Math.min(1,1400/Math.max(im.width,im.height));
+  const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):no(new Error('png')),'image/png')};im.onerror=()=>no(new Error('img'));im.src=u})}
+function openApp(ai){const w=window.open(APP[ai],'_blank');if(w)return true;
+  open(`<div class="sh"><h2>Fotoğraf kopyalandı</h2><button class="btn" id="cx">Kapat</button></div>
+  <p>${NAME[ai]}'de mesaj kutusuna basılı tut → <b>Yapıştır</b> → <b>Gönder</b>.</p>
+  <div class="btns"><a class="btn pri" style="display:inline-flex;align-items:center;text-decoration:none" href="${APP[ai]}" target="_blank" rel="noopener">${NAME[ai]}'yi aç</a></div>`);
+  $('#cx').onclick=close;return false}
 async function ask(q,ai){
-  const key=K.get(ai);
-  if(!key){shareFallback(q);if(!ask.told){ask.told=1;setTimeout(()=>toast(NAME[ai]+'\'nin cevabı burada çıksın istersen Ayarlar\'dan anahtar ekle'),800)}return}
-  if(!curQ&&!deck.classList.contains('on'))detail(q);
-  if(deck.classList.contains('on')&&!curQ&&(ai==='gemini'?q.aiG:q.aiC)){showSaved(q);return}
-  const el=ansBox(q);const t0=Date.now();let got=false;
-  const tick=()=>{const x=ansBox(q);if(x&&!got)x.innerHTML='<h4>'+NAME[ai]+'</h4>Soruya bakıyor… '+Math.round((Date.now()-t0)/1000)+' sn'};tick();const iv=setInterval(tick,1000);
-  const ac=new AbortController();const to=setTimeout(()=>ac.abort(),90000);
-  const onText=t=>{got=true;const x=ansBox(q);if(x)x.innerHTML='<h4>'+NAME[ai]+'</h4>'+fmt(t)};
-  try{const b=blobs[q.id];if(!b)throw new Error('Fotoğraf bulunamadı');const data=await b64(b);
-    const txt=ai==='gemini'?await gemini(key,prompt(q),data,onText,ac.signal,m=>{got=true;const x=ansBox(q);if(x)x.innerHTML='<h4>Gemini</h4>'+esc(m)}):await claudeApi(key,prompt(q),data,ac.signal);
-    clearInterval(iv);clearTimeout(to);
-    if(ai==='gemini')q.aiG=txt;else q.aiC=txt;store.saveQ(q);showSaved(q)}
-  catch(e){clearInterval(iv);clearTimeout(to);if(e&&e.name==='AbortError')e=new Error('90 saniyede cevap gelmedi. İnterneti kontrol edip tekrar dene.');const m=/failed to fetch|networkerror|load failed/i.test(e.message)?'Gemini\'ye bağlanılamadı ('+e.message+'). İnternet açıksa: reklam engelleyici, VPN ya da özel DNS googleapis.com\'u engelliyor olabilir.':/api key|API_KEY|x-api-key|authentication|invalid/i.test(e.message)?'Anahtar geçersiz görünüyor, Ayarlar\'dan kontrol et.':/quota|rate|credit|balance/i.test(e.message)?'Kota ya da bakiye bitmiş: '+e.message:e.message;
-    const x=ansBox(q);if(x){showSaved(q);x.innerHTML='<h4>'+NAME[ai]+'</h4>'+esc(m)+(x.innerHTML?'<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">'+x.innerHTML:'')}else toast(m)}}
+  const b=blobs[q.id];if(!b){toast('Fotoğraf bulunamadı');return}
+  let copied=false;
+  try{if(navigator.clipboard&&window.ClipboardItem){
+      await navigator.clipboard.write([new ClipboardItem({'image/png':toPng(b)})]);copied=true}}catch(e){copied=false}
+  if(!copied){shareFallback(q);return}
+  toast('Fotoğraf kopyalandı → '+NAME[ai]+'\'de mesaj kutusuna basılı tut → Yapıştır → Gönder');
+  setTimeout(()=>{if(openApp(ai))toast('Fotoğraf kopyalandı → mesaj kutusuna basılı tut → Yapıştır → Gönder')},350)}
 function fillAns(){}
 
 /* ---------- settings ---------- */
-$('#setBtn').onclick=()=>{open(`<div class="sh"><h2>Ayarlar</h2><button class="btn" id="cx">Kapat</button></div>
+if($('#setBtn'))$('#setBtn').onclick=()=>{open(`<div class="sh"><h2>Ayarlar</h2><button class="btn" id="cx">Kapat</button></div>
   <p class="small">Anahtar eklersen Gemini / Claude butonuna basınca soru otomatik gider ve cevap uygulamanın içinde çıkar. Anahtar yoksa paylaşım menüsü açılır. Anahtarlar sadece bu cihazda saklanır.</p>
   <label class="l">Gemini API anahtarı (ücretsiz)</label><input class="t" id="kg" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…" value="${esc(K.get('gemini'))}">
   <p class="small">Almak için: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → Google hesabınla gir → <b>Create API key</b> → kopyala, buraya yapıştır.</p>
