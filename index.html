@@ -299,17 +299,25 @@ function shareFallback(q){const b=blobs[q.id];if(!b){toast('Fotoğraf bulunamad�
   else{const a=document.createElement('a');a.href=urls[q.id];a.download='yanlis-soru.jpg';document.body.appendChild(a);a.click();a.remove();toast('Fotoğraf indirildi; sohbete ekleyip gönder')}}
 const b64=blob=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.readAsDataURL(blob)});
 let gModel=null;
-async function gemini(key,text,data){
-  const call=m=>fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(key)}`,{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data}},{text}]}]})});
+async function gemini(key,text,data,onText,signal){
+  const contents=[{parts:[{inline_data:{mime_type:'image/jpeg',data}},{text}]}];let fast=true;
+  const call=m=>fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(fast?{contents,generationConfig:{thinkingConfig:{thinkingLevel:'low'}}}:{contents}),signal});
   let r=await call(gModel||'gemini-flash-latest');
-  if(r.status===404&&!gModel){const l=await (await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(key))).json();
+  if(r.status===400){fast=false;r=await call(gModel||'gemini-flash-latest')}
+  if((r.status===404||r.status===400)&&!gModel){try{const l=await (await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key='+encodeURIComponent(key),{signal})).json();
     const ms=(l.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/flash/.test(m.name)&&!/lite|image|tts|live|audio|exp|preview/.test(m.name)).map(m=>m.name.replace('models/',''));
-    ms.sort().reverse();if(ms[0]){gModel=ms[0];r=await call(gModel)}}
-  const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||('Hata '+r.status));
-  return ((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||'').join('')||'Boş cevap geldi.'}
-async function claudeApi(key,text,data){
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    ms.sort().reverse();if(ms[0]){gModel=ms[0];r=await call(gModel)}}catch(e){}}
+  if(!r.ok){let m='Hata '+r.status;try{const j=await r.json();m=(j.error&&j.error.message)||(j[0]&&j[0].error&&j[0].error.message)||m}catch(e){}throw new Error(m)}
+  let out='',buf='';
+  if(r.body&&r.body.getReader){const rd=r.body.getReader(),dec=new TextDecoder();
+    for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+      while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line.startsWith('data:'))continue;
+        try{const j=JSON.parse(line.slice(5));if(j.error)throw new Error(j.error.message);const c=j.candidates&&j.candidates[0];
+          out+=((c&&c.content&&c.content.parts)||[]).map(p=>p.thought?'':(p.text||'')).join('');if(out)onText(out)}catch(e){if(e.message&&!/JSON/.test(e.message))throw e}}}}
+  else{const t=await r.text();for(const line of t.split('\n')){if(!line.startsWith('data:'))continue;try{const j=JSON.parse(line.slice(5));const c=j.candidates&&j.candidates[0];out+=((c&&c.content&&c.content.parts)||[]).map(p=>p.text||'').join('')}catch(e){}}}
+  return out||'Boş cevap geldi, tekrar dene.'}
+async function claudeApi(key,text,data,signal){
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal,headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
     body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:2000,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data}},{type:'text',text}]}]})});
   const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||('Hata '+r.status));
   return (j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('')}
@@ -321,11 +329,15 @@ async function ask(q,ai){
   if(!key){shareFallback(q);if(!ask.told){ask.told=1;setTimeout(()=>toast(NAME[ai]+'\'nin cevabı burada çıksın istersen Ayarlar\'dan anahtar ekle'),800)}return}
   if(!curQ&&!deck.classList.contains('on'))detail(q);
   if(deck.classList.contains('on')&&!curQ&&(ai==='gemini'?q.aiG:q.aiC)){showSaved(q);return}
-  const el=ansBox(q);if(el)el.innerHTML='<h4>'+NAME[ai]+'</h4>Soruya bakıyor…';
+  const el=ansBox(q);const t0=Date.now();let got=false;
+  const tick=()=>{const x=ansBox(q);if(x&&!got)x.innerHTML='<h4>'+NAME[ai]+'</h4>Soruya bakıyor… '+Math.round((Date.now()-t0)/1000)+' sn'};tick();const iv=setInterval(tick,1000);
+  const ac=new AbortController();const to=setTimeout(()=>ac.abort(),90000);
+  const onText=t=>{got=true;const x=ansBox(q);if(x)x.innerHTML='<h4>'+NAME[ai]+'</h4>'+fmt(t)};
   try{const b=blobs[q.id];if(!b)throw new Error('Fotoğraf bulunamadı');const data=await b64(b);
-    const txt=ai==='gemini'?await gemini(key,prompt(q),data):await claudeApi(key,prompt(q),data);
+    const txt=ai==='gemini'?await gemini(key,prompt(q),data,onText,ac.signal):await claudeApi(key,prompt(q),data,ac.signal);
+    clearInterval(iv);clearTimeout(to);
     if(ai==='gemini')q.aiG=txt;else q.aiC=txt;store.saveQ(q);showSaved(q)}
-  catch(e){const m=/fetch|network|load/i.test(e.message)?'İnternet bağlantısı yok gibi.':/api key|API_KEY|x-api-key|authentication|invalid/i.test(e.message)?'Anahtar geçersiz görünüyor, Ayarlar\'dan kontrol et.':/quota|rate|credit|balance/i.test(e.message)?'Kota ya da bakiye bitmiş: '+e.message:e.message;
+  catch(e){clearInterval(iv);clearTimeout(to);if(e&&e.name==='AbortError')e=new Error('90 saniyede cevap gelmedi. İnterneti kontrol edip tekrar dene.');const m=/failed to fetch|networkerror|load failed/i.test(e.message)?'Gemini\'ye bağlanılamadı ('+e.message+'). İnternet açıksa: reklam engelleyici, VPN ya da özel DNS googleapis.com\'u engelliyor olabilir.':/api key|API_KEY|x-api-key|authentication|invalid/i.test(e.message)?'Anahtar geçersiz görünüyor, Ayarlar\'dan kontrol et.':/quota|rate|credit|balance/i.test(e.message)?'Kota ya da bakiye bitmiş: '+e.message:e.message;
     const x=ansBox(q);if(x){showSaved(q);x.innerHTML='<h4>'+NAME[ai]+'</h4>'+esc(m)+(x.innerHTML?'<hr style="border:0;border-top:1px solid var(--line);margin:12px 0">'+x.innerHTML:'')}else toast(m)}}
 function fillAns(){}
 
