@@ -62,7 +62,9 @@ h1 span{font-family:Caveat,cursive;color:var(--red);font-size:1.1em;font-weight:
 .score{color:var(--mute);white-space:nowrap}
 .dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--mute)}
 .dot.wrong{background:var(--red)}.dot.right{background:var(--green)}
-.ask{position:absolute;top:8px;right:8px;min-height:36px;padding:0 12px;border-radius:999px;border:0;background:#1b1e2bcc;color:#fff;font:600 14px Outfit,sans-serif;cursor:pointer;backdrop-filter:blur(6px)}
+.asks{position:absolute;top:8px;right:8px;display:flex;gap:6px}
+.ask{min-height:36px;padding:0 12px;border-radius:999px;border:0;background:#1b1e2bcc;color:#fff;font:600 14px Outfit,sans-serif;cursor:pointer;backdrop-filter:blur(6px)}
+.ask.gem,.btn.gem{background:#1a73e8;color:#fff;border-color:#1a73e8}
 .mark{position:absolute;top:8px;left:10px;font:700 26px Caveat,cursive;transform:rotate(-8deg);text-shadow:0 0 6px var(--card)}
 .mark.wrong{color:var(--red)}.mark.right{color:var(--green)}
 .empty{text-align:center;padding:60px 20px;color:var(--mute);border:2px dashed var(--line);border-radius:20px;background:var(--card)}
@@ -148,7 +150,7 @@ background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradien
   <div class="stage" id="stage"></div>
   <div class="dbtns">
     <button class="judge no" id="jNo">← Yapamadım</button>
-    <button class="btn claude mid" id="dAsk">Claude'a gönder</button>
+    <div class="mid" style="display:flex;gap:8px"><button class="btn claude" id="dAsk" style="flex:1">Claude</button><button class="btn gem" id="dGem" style="flex:1">Gemini</button></div>
     <button class="judge ok" id="jOk">Yaptım →</button>
   </div>
   <div class="hint">Doğruysa sağa, yanlışsa sola kaydır · fotoğrafa dokun: büyüt</div>
@@ -204,7 +206,7 @@ function render(){
   $('#list').innerHTML='<div class="grid">'+list.map(q=>{const s=q.st||'new';return `<div class="tile" data-q="${esc(q.id)}">
     <img loading="lazy" src="${esc(store.src(q))}" alt="">
     ${s!=='new'?`<span class="mark ${s}">${s==='right'?'✓':'✗'}</span>`:''}
-    ${sampleFn?`<button class="ask" data-ask="${esc(q.id)}">Claude'a gönder</button>`:''}
+    <span class="asks"><button class="ask" data-ask="${esc(q.id)}">Claude</button><button class="ask gem" data-ask="${esc(q.id)}">Gemini</button></span>
     <div class="meta"><span class="dot ${s}"></span><span class="cat">${esc(q.cat||'Kategorisiz')}</span><span class="score">${q.r||0}✓ ${q.w||0}✗</span></div></div>`}).join('')+'</div>';
 }
 document.addEventListener('click',async e=>{
@@ -261,14 +263,14 @@ let curQ=null;
 function detail(q){curQ=q;const s=q.st||'new';
   open(`<div class="sh"><h2>${esc(q.cat||'Kategorisiz')}</h2><button class="btn" id="cx">Kapat</button></div>
   <img class="big-img" id="di" src="${esc(store.src(q))}" alt="">
-  <div class="btns">${sampleFn?`<button class="btn claude" id="da">Claude'a gönder</button>`:''}
+  <div class="btns"><button class="btn claude" id="da">Claude'a gönder</button><button class="btn gem" id="dg">Gemini'ye gönder</button>
     <button class="btn" data-set="wrong">✗ Tekrar et</button><button class="btn" data-set="right">✓ Öğrendim</button>
     <button class="btn danger" id="dd">Sil</button></div>
   <p style="color:var(--mute);margin:10px 0 0">${s==='new'?'Henüz çözülmedi':s==='right'?'Son denemede doğru':'Son denemede yanlış'} · ${q.r||0} doğru, ${q.w||0} yanlış</p>
     <label class="l">Kategori</label>${catPicker(q.cat)}
   <label class="l">Not</label><input class="t" id="nt" value="${esc(q.note||'')}" maxlength="120" placeholder="Neden yanlış yaptın?">`);
   $('#cx').onclick=close;$('#di').onclick=()=>zoom(store.src(q));
-  if($('#da'))$('#da').onclick=()=>ask(q);
+  $('#da').onclick=()=>ask(q);$('#dg').onclick=()=>ask(q);
   sheet.querySelectorAll('[data-set]').forEach(b=>b.onclick=()=>{q.st=b.dataset.set;store.saveQ(q);render();detail(q)});
   let armed=false;$('#dd').onclick=async()=>{if(!armed){armed=true;$('#dd').textContent='Emin misin? Tekrar dokun';return}
     await store.delQ(q);if(mode==='local')qs=qs.filter(x=>x!==q);close();render();toast('Silindi')};
@@ -284,7 +286,7 @@ function ask(q){const b=blobs[q.id];if(!b){toast('Fotoğraf bulunamadı');return
   const f=new File([b],'yanlis-soru.jpg',{type:'image/jpeg'});
   if(navigator.canShare&&navigator.canShare({files:[f]})){
     navigator.share({files:[f],text:prompt(q)}).catch(e=>{if(e&&e.name!=='AbortError')toast('Paylaşılamadı')});
-  }else{const a=document.createElement('a');a.href=urls[q.id];a.download='yanlis-soru.jpg';document.body.appendChild(a);a.click();a.remove();toast('Fotoğraf indirildi; Claude\'da sohbete ekleyip gönder')}}
+  }else{const a=document.createElement('a');a.href=urls[q.id];a.download='yanlis-soru.jpg';document.body.appendChild(a);a.click();a.remove();toast('Fotoğraf indirildi; Claude ya da Gemini\'de sohbete ekleyip gönder')}}
 function fillAns(){}
 
 /* ---------- backup ---------- */
@@ -331,7 +333,7 @@ function judge(right){const q=cur;if(!q)return;const c=stage.querySelector('.car
   if(c){c.style.transition='transform .28s ease-in,opacity .28s';c.querySelector(right?'.stamp.ok':'.stamp.no').style.opacity=1;c.style.transform=`translate(${right?'':'-'}130vw,0) rotate(${right?24:-24}deg)`;c.style.opacity=.6}
   drawPool();setTimeout(()=>showCard(pickNext()),240)}
 $('#jOk').onclick=()=>judge(true);$('#jNo').onclick=()=>judge(false);
-$('#dAsk').onclick=()=>{if(cur)ask(cur)};
+$('#dAsk').onclick=$('#dGem').onclick=()=>{if(cur)ask(cur)};
 document.addEventListener('keydown',e=>{if(!deck.classList.contains('on')||ov.classList.contains('on'))return;if(e.key==='ArrowRight')judge(true);if(e.key==='ArrowLeft')judge(false);if(e.key==='Escape')$('#dClose').click()});
 function zoom(src){$('#zImg').src=src;$('#zoom').classList.add('on')}
 $('#zoom').onclick=()=>$('#zoom').classList.remove('on');
